@@ -48,25 +48,52 @@ gswm() { gsw main "$@"; }
 gsws() { gsw staging "$@"; }
 
 # Remove the worktree checked out for a branch. Prompts for confirmation
-# unless -f is passed (which also forces removal of a dirty worktree, same
-# spirit as `rm -f`). Hops out to the main worktree first if your shell's
-# cwd is inside the one being removed, so you aren't left in a deleted dir.
+# unless -f/--force is passed. Hops out to the main worktree first if your
+# shell's cwd is inside the one being removed, so you aren't left in a deleted
+# dir. With --stale, removes every worktree (branched or detached) that holds
+# no work found nowhere else; see _gwrm_remove_stale for the exact rules.
 gwrm() {
-  local force=false OPTIND opt
-  while getopts "f" opt; do
-    case "$opt" in
-      f) force=true ;;
-      *) echo "usage: gwrm [-f] <branch>" >&2; return 1 ;;
+  local force=false stale=false
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--force)
+        force=true
+        shift
+        ;;
+      --stale)
+        stale=true
+        shift
+        ;;
+      --)
+        shift
+        break
+        ;;
+      -*)
+        echo "usage: gwrm [-f] [--stale] [<branch>]" >&2
+        return 1
+        ;;
+      *)
+        break
+        ;;
     esac
   done
-  shift $((OPTIND - 1))
 
-  if [[ -z "$1" ]]; then
-    echo "usage: gwrm [-f] <branch>" >&2
-    return 1
-  fi
   if ! \git rev-parse --is-inside-work-tree &>/dev/null; then
     echo "gwrm: not inside a git repository" >&2
+    return 1
+  fi
+
+  if [[ "$stale" == true ]]; then
+    if [[ -n "$1" ]]; then
+      echo "gwrm: --stale does not take a branch argument" >&2
+      return 1
+    fi
+    _gwrm_remove_stale "$force"
+    return $?
+  fi
+
+  if [[ -z "$1" ]]; then
+    echo "usage: gwrm [-f] [--stale] [<branch>]" >&2
     return 1
   fi
 
@@ -100,6 +127,145 @@ gwrm() {
   fi
 }
 (( $+functions[compdef] )) && compdef _git gwrm=git-branch
+
+# gwrm --stale: remove every worktree that is safe to delete, without prompting.
+# A worktree is removed only when ALL of these hold:
+#   • it is not the main worktree and is not locked,
+#   • `git status` shows nothing: no modified, staged or untracked files,
+#   • the commit it sits on (its branch tip, or HEAD when detached) is already
+#     in the default branch, locally or on origin, OR is the exact head commit
+#     of a merged GitHub PR (squash merges), so nothing exists only here.
+# Branched and detached worktrees follow the same rules. Every skip prints its
+# reason. -f is ignored here: --stale never forces a removal.
+_gwrm_remove_stale() {
+  local default_branch
+  default_branch=$(_gwrm_default_branch) || return 1
+
+  local line wt_path="" head_sha="" branch_ref="" locked=false removed=0 skipped=0
+
+  _gwrm_stale_flush() {
+    [[ -n "$wt_path" ]] || return 0
+    if _gwrm_purge_stale "$wt_path" "$head_sha" "$branch_ref" "$locked" "$default_branch"; then
+      (( removed++ ))
+    else
+      (( skipped++ ))
+    fi
+  }
+
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*)
+        _gwrm_stale_flush
+        wt_path="${line#worktree }"
+        head_sha=""
+        branch_ref=""
+        locked=false
+        ;;
+      "HEAD "*) head_sha="${line#HEAD }" ;;
+      "branch "*) branch_ref="${line#branch }" ;;
+      locked|"locked "*) locked=true ;;
+    esac
+  done < <(\git worktree list --porcelain)
+  _gwrm_stale_flush
+  unfunction _gwrm_stale_flush
+
+  echo "gwrm --stale: removed $removed, skipped $skipped"
+}
+
+# Detect the default branch: what the remote says HEAD is now (GitHub's default,
+# e.g. dev), then the cached origin/HEAD, then main/master. The cached ref alone
+# goes stale when the remote's default changes (it said staging after the
+# default moved to dev), so the live answer comes first.
+_gwrm_default_branch() {
+  local ref
+  ref=$(\git ls-remote --symref origin HEAD 2>/dev/null | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2; exit }')
+  [[ -n "$ref" ]] && {
+    echo "$ref"
+    return 0
+  }
+  ref=$(\git symbolic-ref refs/remotes/origin/HEAD --short 2>/dev/null) && {
+    echo "${ref#origin/}"
+    return 0
+  }
+  for b in main master; do
+    \git rev-parse --verify --quiet "refs/heads/$b" &>/dev/null && { echo "$b"; return 0; }
+  done
+  echo "gwrm: could not determine default branch (main/master)" >&2
+  return 1
+}
+
+# Return 0 if the worktree was removed, 1 if skipped (kept).
+_gwrm_purge_stale() {
+  local wt_path="$1" head_sha="$2" branch_ref="$3" locked="$4" default_branch="$5"
+  local label tip
+  if [[ -n "$branch_ref" ]]; then
+    label="${branch_ref#refs/heads/} ($wt_path)"
+    tip=$(\git -C "$wt_path" rev-parse --verify --quiet "$branch_ref" 2>/dev/null)
+  else
+    label="detached ${head_sha:0:7} ($wt_path)"
+    tip="$head_sha"
+  fi
+
+  if [[ -d "$wt_path/.git" ]]; then
+    echo "gwrm: skipping $label: main worktree"
+    return 1
+  fi
+  if [[ ! -d "$wt_path" ]]; then
+    echo "gwrm: skipping $label: directory is missing (run 'git worktree prune')"
+    return 1
+  fi
+  if [[ "$locked" == true ]]; then
+    echo "gwrm: skipping $label: locked"
+    return 1
+  fi
+  if [[ -z "$tip" ]]; then
+    echo "gwrm: skipping $label: could not read its commit"
+    return 1
+  fi
+
+  local st
+  if ! st=$(\git -C "$wt_path" status --porcelain --untracked-files=all 2>/dev/null); then
+    echo "gwrm: skipping $label: git status failed"
+    return 1
+  fi
+  if [[ -n "$st" ]]; then
+    echo "gwrm: skipping $label: has uncommitted or untracked files"
+    return 1
+  fi
+
+  local base merged=false
+  for base in "refs/heads/$default_branch" "refs/remotes/origin/$default_branch"; do
+    \git -C "$wt_path" rev-parse --verify --quiet "$base" &>/dev/null || continue
+    if \git -C "$wt_path" merge-base --is-ancestor "$tip" "$base" 2>/dev/null; then
+      merged=true
+      break
+    fi
+  done
+  if [[ "$merged" != true ]] && ! _gwrm_has_merged_pr "$wt_path" "$tip" "$default_branch"; then
+    local ahead
+    ahead=$(\git -C "$wt_path" rev-list --count "refs/heads/$default_branch..$tip" 2>/dev/null)
+    echo "gwrm: skipping $label: ${ahead:-some} commit(s) not in $default_branch"
+    return 1
+  fi
+
+  if [[ "$PWD" == "$wt_path" || "$PWD" == "$wt_path"/* ]]; then
+    local main_wt
+    main_wt=$(\git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
+    cd -- "$main_wt" || return 1
+  fi
+
+  \git worktree remove -- "$wt_path" && echo "gwrm: removed $label"
+}
+
+# Return 0 if a GitHub PR into the default branch was merged with exactly this
+# commit as its head, so a squash-merged branch counts as merged but one with
+# later commits, or one merged into another feature branch, does not.
+_gwrm_has_merged_pr() {
+  local wt_path="$1" sha="$2" default_branch="$3"
+  (( $+commands[gh] )) || return 1
+  (cd -- "$wt_path" && gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
+    --jq ".[] | select(.merged_at != null and .head.sha == \"$sha\" and .base.ref == \"$default_branch\") | .number" 2>/dev/null) | grep -q .
+}
 
 # kp — free a TCP port by killing its listener *and every descendant*, so
 # nothing is left orphaned and re-parented to launchd.
