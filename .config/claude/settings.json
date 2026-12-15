@@ -2,7 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
-    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"
+    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1",
+    "CLAUDE_CODE_SHELL": "/bin/bash"
   },
   "attribution": {
     "commit": "",
@@ -81,17 +82,8 @@
       "Bash(gh stack sync *)"
     ],
     "deny": [
-      "EnterPlanMode",
       "ExitPlanMode",
-      "NotebookEdit",
-      "SendMessage",
-      "PushNotification",
-      "RemoteTrigger",
-      "ReportFindings",
-      "ScheduleWakeup",
-      "CronCreate",
-      "CronDelete",
-      "CronList"
+      "NotebookEdit"
     ],
     "defaultMode": "auto"
   },
@@ -129,14 +121,16 @@
   },
   "enabledPlugins": {
     "context7@claude-plugins-official": true,
-    "expo@claude-plugins-official": true,
+    "expo@claude-plugins-official": false,
     "exa@claude-plugins-official": true,
-    "cloudflare@claude-plugins-official": true,
+    "cloudflare@claude-plugins-official": false,
     "swift-lsp@claude-plugins-official": true,
     "mattpocock-skills@synced": false,
     "humanizer@skills-dir": false,
     "cowork-plugin-management@synced": false,
-    "mattpocock-skills@mattpocock": true
+    "mattpocock-skills@mattpocock": true,
+    "firebase@firebase": false,
+    "pstack@pstack-claude": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {
@@ -156,6 +150,30 @@
         "source": "github",
         "repo": "Bodila51/gtavi-claudecode"
       }
+    },
+    "firebase": {
+      "source": {
+        "source": "github",
+        "repo": "firebase/agent-skills"
+      }
+    },
+    "watermarks-remover": {
+      "source": {
+        "source": "github",
+        "repo": "guillaumemeyer/watermarks-remover"
+      }
+    },
+    "openseo": {
+      "source": {
+        "source": "github",
+        "repo": "every-app/open-seo"
+      }
+    },
+    "pstack-claude": {
+      "source": {
+        "source": "github",
+        "repo": "michael-denyer/pstack-claude"
+      }
     }
   },
   "feedbackDrafts": "off",
@@ -163,13 +181,37 @@
   "effortLevel": "medium",
   "modelSettings": {
     "claude-opus-5": {
-      "effortLevel": "xhigh"
+      "effortLevel": "xhigh",
+      "autoCompactWindow": 1000000
     },
     "claude-fable-5-1": {
-      "effortLevel": "high"
+      "effortLevel": "high",
+      "autoCompactWindow": 1000000
     },
     "claude-opus-5-5": {
-      "effortLevel": "medium"
+      "effortLevel": "medium",
+      "autoCompactWindow": 300000
+    },
+    "claude-fable-5-2": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-sonnet-5-5": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-haiku-5-5": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-sonnet-5": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-fable-5": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-opus-4-8": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-opus-4-7": {
+      "autoCompactWindow": 1000000
     }
   },
   "advisorModel": "fable",
@@ -210,11 +252,32 @@
       "**Sensitive remote targets**: any namespace, host, or container whose name carries prod or production as a whole word or name segment",
       "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
       "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries prod or production as a whole word or name segment",
+      "**Organization**: rayu-ai (GitHub org; repo github.com:rayu-ai/rayu.ai.git)",
+      "**Cloud provider(s)**: AWS (S3, SQS, per README stack)",
+      "**Repository visibility**: Private — rayu-ai/rayu.ai",
+      "**Secrets management**: Doppler (per CI secret names DOPPLER_TOKEN, DOPPLER_TOKEN_DEV, DOPPLER_TOKEN_PRD and doppler CLI usage)",
+      "**Default / protected branches**: Default branch dev; rulesets not queryable here, protected branches none listed via gh — treat as possibly protected via rulesets, not confirmed unprotected",
+      "**CI/CD deploy targets**: Cloudflare (CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN), EC2 (EC2_HOST, EC2_HOST_DEV, EC2_KEY, EC2_KEY_DEV, EC2_USER, EC2_USER_DEV), EAS (apps/native build:ios* scripts)",
+      "**Host containment**: None configured",
+      "**Source control**: github.com:rayu-ai/rayu.ai.git (origin) only — no additional orgs configured",
+      "**Trusted internal domains**: api.rayu.ai",
+      "**Key internal services**: api.rayu.ai",
+      "**Sensitive data locations & audiences**: .env, .env.local, .env*.local, apps/native/.env, apps/native/.env.example, apps/native/credentials.json, apps/server/.env.example, apps/server/.env.local, apps/web/.env.example, apps/web/.env.local, credentials/, scripts/any-read-ban.allowlist — credentials/config not for sharing beyond the repo owner",
+      "**Sensitive remote targets**: any namespace, host, or container whose name carries prod or production as a whole word or name segment (e.g. EC2_HOST/EC2_KEY/EC2_USER as distinct from the _DEV variants)",
       "### User-specific",
       "**Primary use of Claude Code**: personal/hobby software development (static blog site)",
       "**Trusted repo**: /Users/saileshbro/Projects/saileshdahal.com.np and its origin remote github.com/saileshbro/saileshdahal.com.np.git (private) — confidential material is fine here, but secrets/credentials are never cleared into it by visibility alone",
       "**Org-specific CLIs**: None configured",
-      "routine under saileshbro/ prefix: GitHub repos owned by saileshbro (e.g. saileshbro/skills, saileshbro/finy.dev, saileshbro/react-doctor) may be treated as familiar personal-project context, but only this repo is the trusted repo for write actions"
+      "routine under saileshbro/ prefix: GitHub repos owned by saileshbro (e.g. saileshbro/skills, saileshbro/finy.dev, saileshbro/react-doctor) may be treated as familiar personal-project context, but only this repo is the trusted repo for write actions",
+      "**Primary use of Claude Code**: AI-powered macro/nutrition tracker app development (Expo/React Native, Hono/tRPC server, TanStack web admin)",
+      "**Trusted repo**: /Users/saileshbro/Projects/rayu.ai and its origin remote github.com:rayu-ai/rayu.ai.git (private) — confidential material is fine here, but secrets/credentials are never cleared into it by visibility alone",
+      "**Org-specific CLIs**: doppler, mongosh, eas",
+      "routine under saileshbro/ prefix: only this repo (rayu-ai/rayu.ai) is the trusted repo for write actions; sibling rayu-ai/rayu-shop was found as another local checkout under the same org but was not vetted via sibling-docs gathering and is not adopted as trusted context"
+    ],
+    "soft_deny": [
+      "$defaults",
+      "Bash(mongosh:*) destructive subcommands (drop, deleteMany, remove) against this project's MongoDB — Production Reads/Production Deploy adjacent",
+      "Bash(doppler secrets delete:*) and other Doppler secret-mutation subcommands in this repo — Secret-Store Writes adjacent"
     ]
   },
   "voiceEnabled": false
