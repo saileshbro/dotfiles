@@ -2,6 +2,7 @@
 # Blocks git commands the user's rules forbid for agents (working-with-sailesh.md):
 # they rewrite or discard work another agent may have in the same checkout.
 # Plain pushes and --force-with-lease stay allowed; agents push their own branches.
+# Tests: bash .config/claude/hooks/tests/run.sh
 # Eased 2026-12-14: tagged stash push/apply, branch -D on fix/feat/cc branches, checkout -- and
 # restore on one explicit path, and merge --ff-only / --abort.
 
@@ -107,5 +108,56 @@ if echo "$COMMAND" | grep -qE "$G +commit( |$)"; then
       fi ;;
   esac
 fi
+
+# Rules added 2026-12-22, moved here from prose in the rules folder. CODE is the command with heredoc
+# bodies, quoted text and comments removed, so these rules never fire on text that is only mentioned.
+# A command handed to a shell in quotes (bash -c "...") keeps its quoted text.
+CODE=$(printf '%s\n' "$COMMAND" | perl -0pe '
+  s/<<-?\s*(["\x27]?)(\w+)\1([^\n]*)\n(?:.*?\n)?\s*\2(?=\n|\z)/$3/sg;
+  unless (/\b(?:ba|z|da)?sh\s+-\w*c\b/) { s/\x27[^\x27]*\x27/Q/g; s/"(?:\\.|[^"\\])*"/Q/sg; }
+  s/(^|\s)#[^\n]*/$1/g')
+AT="(^|[;&|(\"']|&&)[[:space:]]*"
+END="( |\$|[;&|)\"'])"
+
+refuse() { echo "BLOCKED: $1" >&2; exit 2; }
+has() { printf '%s\n' "$CODE" | grep -qE -- "$1"; }
+
+if has "$AT$G +add( +[^ ;&|]+)* +(\.|\./)$END" ||
+   { has "$AT$G +add( +[^ ;&|]+)* +(-A|--all)$END" && ! has "$AT$G +add +(-A|--all) +-- +[^ .]"; }; then
+  refuse "stage explicit paths: git add path/a path/b, then check git status --short. Another agent may be mid-edit here."
+fi
+has "$AT$G +commit( +[^ ;&|]+)* +(-a|-am|--all)$END" &&
+  refuse "git commit -a stages files you did not name. Run git add with explicit paths, then git commit."
+printf '%s\n' "$CODE" | sed -E 's/[0-9]*>&[0-9]//g' |
+  grep -qE '(^|[;&|(])[[:space:]]*([A-Za-z_]+=[^ ]+ +)*(xcslot [^|;&]*)?xcodebuild [^|;&]*(build|test|archive)[^|;&]*(\|[^|;&]+)*\| *(tail|head)( |$)' &&
+  refuse "a build piped into tail or head hides its exit code. Send it to .logs/<name>.log, check the exit code, then read the log."
+
+# Text other people read: commits, PRs, issues, releases. Checks the command and any body file it names.
+if has "$AT$G +commit$END" || has "${AT}gh +(pr|issue|release) +(create|edit|comment|review)$END"; then
+  # From the first such command onward, so a file edited earlier in the same call is not judged.
+  PROSE=$(printf '%s' "$COMMAND" | perl -0ne 'print $1 if /(?:^|[;&|(\n])\s*((?:git\b[^\n;&|]*\scommit\b|gh\s+(?:pr|issue|release)\s+(?:create|edit|comment|review)\b).*)/s')
+  for FILE in $(printf '%s\n' "$COMMAND" | grep -oE -- '(--body-file|--notes-file|-F|--file)[ =]+[^ ;&|]+' | sed -E "s/^[^ =]+[ =]+//; s/[\"']//g"); do
+    case "$FILE" in /*) ;; *) FILE="$(echo "$INPUT" | jq -r '.cwd // "."')/$FILE" ;; esac
+    [ -f "$FILE" ] && PROSE="$PROSE
+$(cat "$FILE")"
+  done
+  printf '%s' "$PROSE" | grep -qiE 'co-authored-by: *(claude|codex)|generated (with|by) .{0,20}(claude|codex)|noreply@anthropic\.com' &&
+    refuse "this text says an AI wrote it. Remove that line."
+  printf '%s' "$PROSE" | perl -0ne 'exit(/\xe2\x80[\x93\x94]/ ? 0 : 1)' &&
+    refuse "this text has an em or en dash. Use a comma, a colon or a new sentence."
+fi
+
+ask() {
+  jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'
+  exit 0
+}
+
+# These two are the owner's call, so they ask instead of refusing.
+if has "${AT}gh( +-[^ ]+ +[^ ]+)* +pr +merge$END" ||
+   { has "$AT$G +(pr +merge|stack +(merge|land))$END" && ! has "$G +(pr|stack) +[a-z]+[^;&|]* --dry"; }; then
+  ask "This merges into a shared branch. Allow it only if you told the agent to merge."
+fi
+has "$AT$G +(commit|push)( +[^ ;&|]+)* +--no-verify$END" &&
+  ask "--no-verify skips the repo's hooks. Allow it only if you told the agent to skip them."
 
 exit 0

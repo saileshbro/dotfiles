@@ -1,0 +1,51 @@
+block	git add -A
+block	cd x && git add .
+block	git -C /tmp/x add --all
+block	git add src/a.ts .
+block	bash -c "git add -A"
+pass	git add ./src/a.ts
+pass	git add .gitignore
+pass	git add -p src/a.ts
+pass	echo "git add -A"
+block	git -C /nonexistent commit -am "x"
+pass	git -C /nonexistent commit -m "x"
+pass	git -C /nonexistent commit --amend --no-edit
+pass	git -C /nonexistent commit -m "never use -a or git add -A"
+ask	git -C /nonexistent commit --no-verify -m x
+ask	git push --no-verify origin feat/x
+pass	git push origin feat/x
+block	xcodebuild test -scheme App | tail -20
+block	xcodebuild build 2>&1 | xcbeautify | tail -5
+pass	xcodebuild build > .logs/b.log 2>&1; tail -20 .logs/b.log
+pass	xcodebuild build > .logs/b.log 2>&1 || tail -20 .logs/b.log
+pass	xcodebuild -list | head
+block	git -C /nonexistent commit -m "Fix it — now"
+block	gh pr create --title x --body "Generated with Claude Code"
+block	gh issue comment 4 --body "one – two"
+pass	gh issue comment 4 --body "Uses the Claude API"
+pass	grep -n "—" notes.md
+block	gh pr create --title x --body-file BODY
+pass	gh pr create --title x --body-file GOOD
+ask	gh pr merge 12
+ask	gh --repo a/b pr merge 12
+ask	git pr merge 12
+ask	git stack merge feat/x -y
+pass	git pr merge 12 --dry
+pass	git stack merge feat/x --dry
+pass	echo 'gh pr merge 12'
+block	git reset --hard
+block	git merge main
+pass	git merge --ff-only origin/main
+block	git push --force
+pass	git push --force-with-lease
+block	git stash
+pass	git stash push -m tag
+block	git clean -fd
+block	git branch -D main
+pass	git branch -D fix/x
+pass	git add -A -- 'src/a.ts' 'src/b.ts'
+block	git add -A -- .
+pass	pgrep -f "xcodebuild test" | head -2
+pass	bash -c 'tail .logs/a.log; pgrep -f "xcodebuild test" | head -2'
+block	DEVELOPER_DIR=/x xcodebuild build -scheme A | tail -3
+pass	sed -i '' 's/—/,/' a.md && git -C /nonexistent commit -m "Drop dashes"
