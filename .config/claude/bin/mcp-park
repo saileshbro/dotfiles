@@ -1,32 +1,60 @@
 #!/bin/bash
-# Keeps rarely used MCP servers from starting in every Claude session. Each session starts its own copy of every server at
-# user scope, so ten open sessions hold ten copies in memory.
-#
-#   mcp-park list                 what starts in every session, and what is parked
-#   mcp-park park <name>...       take a server out of every session and keep its settings
-#   mcp-park here <name>...       start a parked server in this project only
-#   mcp-park restore <name>...    start it in every session again
-#
-# For one session, use claude-with <name>[,<name>] in .functions. Open sessions keep what they already started.
-# Settings may hold keys, so parked files stay out of this repo, readable by the owner only, and go to claude on stdin. Claude
-# refuses that inside a session, since its permission prompt could not show the server: run here and restore in a terminal.
 set -uo pipefail
 PARKED=${MCP_PARK_DIR:-$HOME/.local/share/claude-mcp}
 CONFIG=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
 umask 077
 
 fail() { echo "mcp-park: $*" >&2; exit 1; }
+
+usage() {
+  cat >&2 <<USAGE
+usage: mcp-park list                 what starts in every session, what is parked, and which projects hold a copy
+       mcp-park park <name>...       take a server out of every session and keep its settings
+       mcp-park here <name>...       start a parked server in this project only
+       mcp-park restore <name>...    start it in every session again
+       claude-with <name>[,<name>]   start one session with parked servers
+
+Only servers that run as a process on this Mac can be parked. Remote ones use no memory here and would lose their login.
+Open sessions keep what they already started.
+Run here and restore in a terminal, because Claude refuses them inside a session.
+Settings may hold keys. Parked ones stay in $PARKED, and only you can read them.
+USAGE
+  exit 1
+}
+
 at_user() { jq -e --arg n "$1" '.mcpServers[$n]' "$CONFIG" > /dev/null 2>&1; }
 entry() { jq -ce --arg n "$1" '.mcpServers[$n]' "$PARKED/$1.json"; }
+parked_names() { for FILE in "$PARKED"/*.json; do [ ! -f "$FILE" ] || basename "$FILE" .json; done; }
+
+keys_unlike_parked() {
+  jq -r --arg n "$1" --slurpfile parked "$PARKED/$1.json" '
+    def leaves: [paths as $p | [$p, getpath($p)] | select(.[1] | (type != "object" and type != "array") or length == 0)]
+      - [[["args"], []]];
+    (.mcpServers[$n] | leaves) as $now | ($parked[0].mcpServers[$n] | leaves) as $kept
+    | ($kept - $now) + ($now - $kept) | map(.[0] | map(tostring) | join(".")) | unique | join(", ")'
+}
+
+project_copies() {
+  jq -r --arg names "$1" '
+    ($names | split("\n")) as $names | .projects // {} | to_entries[] | .key as $dir
+    | .value.mcpServers // {} | keys[] | select(IN($names[]))
+    | "\(.) has its own copy in \($dir), remove it with: (cd \($dir | @sh) && claude mcp remove -s local \(@sh))"' "$CONFIG"
+}
 
 park() {
-  if ! at_user "$1"; then
-    [ -f "$PARKED/$1.json" ] && { echo "$1 is already parked"; return; }
+  local FILE=$PARKED/$1.json NEW=$PARKED/.$1.$$ SAVED UNLIKE
+  if ! SAVED=$(jq -e --arg n "$1" '.mcpServers[$n] // empty | {mcpServers: {($n): .}}' "$CONFIG" 2> /dev/null); then
+    [ -f "$FILE" ] && { echo "$1 is already parked"; return; }
     fail "no server named $1 at user scope"
   fi
+  printf '%s' "$SAVED" | jq -e '.mcpServers[].command' > /dev/null ||
+    fail "$1 is a remote server. It uses no memory here and parking it would delete its login, so nothing changed"
+  if [ -f "$FILE" ]; then
+    UNLIKE=$(printf '%s' "$SAVED" | keys_unlike_parked "$1") || fail "could not compare $1 with $FILE"
+    [ -z "$UNLIKE" ] || fail "$FILE holds other settings for $1 ($UNLIKE), move it away first"
+  fi
   mkdir -p "$PARKED"
-  jq -e --arg n "$1" '{mcpServers: {($n): .mcpServers[$n]}}' "$CONFIG" > "$PARKED/.$1.new" || fail "could not read $1"
-  mv "$PARKED/.$1.new" "$PARKED/$1.json"
+  printf '%s\n' "$SAVED" > "$NEW" && mv "$NEW" "$FILE" || fail "could not save $1"
   claude mcp remove -s user "$1" > /dev/null || fail "claude did not remove $1"
   at_user "$1" && fail "$1 is still at user scope"
   echo "parked $1"
@@ -37,36 +65,41 @@ add() {
   entry "$2" | claude mcp add-json -s "$1" "$2" - > /dev/null || fail "claude did not add $2"
 }
 
+here() {
+  add local "$1"
+  echo "$1 starts in this project"
+}
+
 restore() {
+  local FILE=$PARKED/$1.json UNLIKE
   add user "$1"
-  at_user "$1" || fail "$1 did not reach user scope, its settings stay in $PARKED/$1.json"
-  rm -f "$PARKED/$1.json"
+  at_user "$1" || fail "$1 did not reach user scope, its settings stay in $FILE"
+  UNLIKE=$(keys_unlike_parked "$1" < "$CONFIG") || fail "could not check $1, its settings stay in $FILE"
+  [ -n "$UNLIKE" ] || rm -f "$FILE"
   echo "restored $1"
+  project_copies "$1"
+  [ -z "$UNLIKE" ] || fail "claude did not keep these keys of $1: $UNLIKE. The full settings stay in $FILE"
 }
 
 list() {
   echo "starts in every session:"
-  jq -r '.mcpServers // {} | to_entries[] | select(.value.command) | "  " + .key' "$CONFIG"
+  jq -r '.mcpServers // {} | to_entries[] | "  " + .key + if .value.command then "" else " (remote, cannot be parked)" end' "$CONFIG"
   echo "parked:"
-  for FILE in "$PARKED"/*.json; do [ -f "$FILE" ] && echo "  $(basename "$FILE" .json)"; done
-  return 0
+  parked_names | sed 's/^/  /'
+  project_copies "$(jq -r '.mcpServers // {} | keys[]' "$CONFIG"; parked_names)"
 }
 
-for TOOL in jq claude; do command -v "$TOOL" > /dev/null || fail "$TOOL is not installed"; done
-[ -f "$CONFIG" ] || fail "no $CONFIG"
-VERB=${1:-list}
+VERB=${1:-}
 [ $# -gt 0 ] && shift
 case "$VERB" in
-  list) list ;;
-  park | here | restore)
-    [ $# -gt 0 ] || fail "name a server"
-    for NAME in "$@"; do
-      case "$NAME" in *[!A-Za-z0-9_-]*) fail "bad name $NAME" ;; esac
-      case "$VERB" in
-        park) park "$NAME" ;;
-        here) add local "$NAME" && echo "$NAME starts in this project" ;;
-        restore) restore "$NAME" ;;
-      esac
-    done ;;
-  *) fail "use list, park, here or restore" ;;
+  list) ;;
+  park | here | restore) [ $# -gt 0 ] || usage ;;
+  *) usage ;;
 esac
+for TOOL in jq claude; do command -v "$TOOL" > /dev/null || fail "$TOOL is not installed"; done
+[ -f "$CONFIG" ] || fail "no $CONFIG"
+[ "$VERB" = list ] && { list; exit; }
+for NAME in "$@"; do
+  case "$NAME" in *[!A-Za-z0-9_-]*) fail "bad name $NAME" ;; esac
+  "$VERB" "$NAME"
+done

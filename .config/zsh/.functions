@@ -439,19 +439,16 @@ kp() {
   return $rc
 }
 
-# mcp-park: keep rarely used MCP servers out of every Claude session (usage in .config/claude/bin/mcp-park).
 mcp-park() { bash "$HOME/.config/claude/bin/mcp-park" "$@"; }
 
-# claude-with: start Claude with parked MCP servers, for this session only.
-#   claude-with clarity,gsc [claude arguments]
 claude-with() {
   local dir=${MCP_PARK_DIR:-$HOME/.local/share/claude-mcp} name
-  local -a files
+  local -a flags
   for name in ${(s:,:)1}; do
     [[ -f $dir/$name.json ]] || { print -u2 -- "claude-with: $name is not parked (mcp-park list)"; return 1 }
-    files+=($dir/$name.json)
+    flags+=("--mcp-config=$dir/$name.json")
   done
-  (( ${#files} )) || { print -u2 -- "usage: claude-with <server>[,<server>] [claude arguments]"; return 1 }
+  (( ${#flags} )) || { print -u2 -- "usage: claude-with <server>[,<server>] [claude arguments]"; return 1 }
   shift
-  claude "$@" --mcp-config "${files[@]}"
+  claude "${flags[@]}" "$@"
 }
