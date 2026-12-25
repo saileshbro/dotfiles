@@ -1,0 +1,28 @@
+pass	git switch -c feat/x && git add a.md && git commit -m "add a"
+pass	git switch -q -c feat/x origin/main && git add a.md && git commit -q -m "add a"
+pass	git checkout -q -b fix/x && git commit -m x
+pass	cd . && git switch -c fix/x 2>&1 && git add a.md && git commit -m "say git commit; twice"
+block	git commit -m x
+block	git switch -c feat/x ; git commit -m x
+block	git switch -c feat/x || true && git commit -m x
+block	true || git switch -c feat/x && git commit -m x
+block	git switch -c feat/x | cat && git commit -m x
+block	git switch -c feat/x & git commit -m x
+block	git switch -c feat/x && git add a.md; git commit -m x
+block	git switch -c feat/x && git switch main && git commit -m x
+block	git switch -c feat/x && git commit -m x; git commit -m y
+block	git commit -m x && git switch -c feat/x
+block	git switch -c main && git commit -m x
+block	git switch -c "main" && git commit -m x
+block	git switch -c $B && git commit -m x
+block	git switch feat/x && git commit -m x
+block	git switch -C feat/x && git commit -m x
+block	git -C /nonexistent switch -c feat/x && git commit -m x
+block	git switch -c feat/x && (cd ../other && git commit -m x)
+block	! git switch -c feat/x && git commit -m x
+block	echo git switch -c feat/x && git commit -m x
+block	echo "git switch -c feat/x" && git commit -m x
+block	bash -c "git switch -c feat/x && git commit -m x"
+block	git switch -c feat/x && export GIT_DIR=/other/.git && git commit -m x
+block	git switch -c feat/x && git symbolic-ref HEAD refs/heads/main && git commit -m x
+block	git switch -c feat/x && git add a.md && git commit -a -m x

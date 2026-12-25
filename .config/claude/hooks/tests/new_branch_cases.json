@@ -1,0 +1,190 @@
+[
+  {
+    "want": "pass",
+    "command": "git switch -c feat/x && git add a.md && git commit -m \"add a\""
+  },
+  {
+    "want": "pass",
+    "command": "git switch -c fix/commit-guard && git add src/checkout.ts && git commit -m \"fix: \\\"a\\\" isn't \\\\ b\""
+  },
+  {
+    "want": "pass",
+    "command": "git switch -c \"fix/x\" && git status | head -5 && git commit -m x"
+  },
+  {
+    "want": "pass",
+    "command": "git switch -c fix/x && git add a \\\n  b &&\n  git commit -m \"$(cat <<'EOF'\nfix: use `foo`; it's && done\nEOF\n)\""
+  },
+  {
+    "want": "pass",
+    "command": "echo \"Let's branch\" && git switch -c fix/x && git commit -m \"fix: don't crash\""
+  },
+  {
+    "want": "pass",
+    "command": "git -C /r switch -c fix/x && git -C /r add a && git -C /r commit -m x"
+  },
+  {
+    "want": "pass",
+    "command": "git switch -c fix/x && git add a && git commit -m one && git add b && git commit -m two && git push -u origin fix/x 2>&1 | tail -2; git log -1; git switch main"
+  },
+  {
+    "want": "pass",
+    "command": "cat > a.md <<'E'\nit's ; git switch main\nE\ngit switch -q -c fix/x origin/main 2>&1 && git add a.md && git commit -q -F - <<'E'\nwords (here) && there\nE"
+  },
+  {
+    "want": "pass",
+    "command": "R=docs && git switch -c fix/x && git add $R/a && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "true ||\n  git switch -c fix/x && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && echo \"don't stop\"\necho \"it's staged\" && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && echo \"it's\" && git switch main && echo \"that's\" && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && git 'switch' main && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "s=swit && git switch -c fix/x && git ${s}ch main && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": ":;#;git switch -c fix/x &&\ngit commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git rebase fix/a main && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git branch -M main && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git commit -m m && git branch -f main HEAD"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git commit -m m && git fetch . +fix/a:main"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && command git switch main && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git -c alias.z=switch z main && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && $(echo git switch main) && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git commit -m m\ngit commit -m n"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a | tee l && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a & git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git -C /a switch -c fix/a && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && GIT_DIR=/o/.git git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c refs/heads/main && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && git commit -m m; xargs git commit -m n"
+  },
+  {
+    "want": "block",
+    "command": "( git switch -c fix/a ) && git commit -m m"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/a && { git commit -m m; }"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c && git commit -m m"
+  },
+  {
+    "want": "pass",
+    "command": "git switch -c fix/x && git branch --show-current && git --no-pager diff --cached --stat && git restore --staged b && git commit -m x && git fetch origin && git push -u origin fix/x"
+  },
+  {
+    "want": "pass",
+    "command": "git switch -c fix/x && git add a && git commit -F - <<EOF\nfix: plain words\nEOF"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && git commit -F - <<EOF\nstop `git switch main` failing\nEOF"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && LANG=C git switch main && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && /usr/bin/git switch main && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && nice git switch main && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && CDPATH= cd sub && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "cat <<\\E\ngit switch -c fix/x && echo '\nE\ngit add a; git commit -m x #' && git commit -m y"
+  },
+  {
+    "want": "block",
+    "command": "cat <<E\n E\ngit switch -c fix/x && echo '\nE\ngit add a; git commit -m x #' && git commit -m y"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && git commit -m \"$(cat <<'E'\nm\nE\ngit switch main\ncat <<'E'\nm\nE\n)\""
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && git commit -m x && git switch main && command git cherry-pick fix/x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && git commit -m x && git push . HEAD:heads/main"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c fix/x && git commit -m x && git push origin \"main\""
+  },
+  {
+    "want": "block",
+    "command": "git cherry-pick feat && git switch -c fix/x && git commit -m x"
+  },
+  {
+    "want": "block",
+    "command": "git switch -c Main && git commit -m x"
+  }
+]
