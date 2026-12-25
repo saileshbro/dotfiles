@@ -57,4 +57,5 @@ block	ls && git checkout .
 block	ls; git restore --source HEAD a b
 block	cat a | git stash pop
 block	git checkout --theirs a
+block	git checkout -- a b
 block	git push origin main

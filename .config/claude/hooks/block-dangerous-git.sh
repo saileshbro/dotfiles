@@ -6,9 +6,6 @@
 # Eased 2026-12-14: tagged stash push/apply, branch -D on fix/feat/cc branches, checkout -- and
 # restore on one explicit path, and merge --ff-only / --abort.
 
-# This runs before every Bash call, and each rule below starts several processes. No rule can match
-# without one of these words, so most commands leave here after one. The last two patterns cover words
-# that only appear once the CODE step removes a heredoc or a >&1 from the middle of them.
 may_match() {
   case "$1" in
     *"git "* | *"gh "* | *xcodebuild* | *[[:alpha:]-]"<<"* | *">&"[0-9][[:alpha:]]*) return 0 ;;
@@ -17,13 +14,11 @@ may_match() {
 }
 
 INPUT=$(cat)
-# JSON can spell a letter as a unicode escape, so text holding one is decoded before it is judged.
 case "$INPUT" in *'\u'*) ;; *) may_match "$INPUT" || exit 0 ;; esac
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 [ -z "$COMMAND" ] && exit 0
 may_match "$COMMAND" || exit 0
 
-# A rule is only worth its processes when the command holds the word the rule looks for.
 says() { [[ "$COMMAND" == *"$1"* ]]; }
 
 G='git( +-C +[^ ]+| +-c +[^ ]+)*'
@@ -128,7 +123,6 @@ fi
 # Rules added 2026-12-22, moved here from prose in the rules folder. CODE is the command with heredoc
 # bodies, quoted text and comments removed, so these rules never fire on text that is only mentioned.
 # A command handed to a shell in quotes (bash -c "...") keeps its quoted text.
-# Every rule from here on needs one of these words, or one put together by the CODE step (see may_match).
 case "$COMMAND" in
   *add* | *commit* | *merge* | *land* | *"gh "* | *--no-verify* | *xcodebuild* | *[[:alpha:]-]"<<"* | *">&"[0-9][[:alpha:]]*) ;;
   *) exit 0 ;;

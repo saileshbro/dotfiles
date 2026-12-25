@@ -12,8 +12,9 @@ FAIL=0
 
 decide() {
   local OUT CODE
-  OUT=$(jq -n --arg c "$1" --arg d "$TMP" '{tool_input: {command: $c}, cwd: $d}' | bash "$GUARD" 2>/dev/null)
+  OUT=$(jq -n --arg c "$1" --arg d "$TMP" '{tool_input: {command: $c}, cwd: $d}' | bash "$GUARD" 2>>"$TMP/said")
   CODE=$?
+  printf '%s\n' "$OUT" >> "$TMP/said"
   if [ $CODE -eq 2 ]; then echo block
   elif [ -n "$OUT" ]; then echo "$OUT" | jq -r .hookSpecificOutput.permissionDecision
   else echo pass; fi
@@ -31,11 +32,19 @@ check pass "$(decide $'git -C /nonexistent commit -F - <<\'EOF\'\nExplain why gi
 check block "$(decide $'gh pr create --title x --body-file - <<\'EOF\'\nOne — two\nEOF')" "heredoc body with a dash"
 check block "$(decide $'cat <<\'EOF\' > a\nhi\nEOF\ngit add -A')" "command after a heredoc"
 
-# Words the guard only sees after it decodes the JSON or removes a heredoc.
 check block "$(decide $'g<<Xit add -A\nX')" "command word split by a heredoc"
 check ask "$(decide $'git push -<<X-no-verify\nX')" "flag split by a heredoc"
 printf '{"tool_input":{"command":"%s0067it reset --hard"}}' '\u' | bash "$GUARD" >/dev/null 2>&1
 check 2 $? "command with an escaped letter"
+
+git init -q -b main "$TMP/on-main"
+check block "$(decide "git -C $TMP/on-main commit -m x")" "commit on main"
+
+RULES=$(grep -oE '(^|[ ;&|])(block|refuse|ask) "[^"$]+' "$GUARD" | sed -E 's/^.*(block|refuse|ask) "//')
+check yes "$([ "$(printf '%s\n' "$RULES" | wc -l)" -ge 15 ] && echo yes)" "the rules are found in the guard"
+while IFS= read -r RULE; do
+  check fired "$(grep -qF -- "$RULE" "$TMP/said" && echo fired)" "no case makes this rule fire: $RULE"
+done <<< "$RULES"
 
 echo "$PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]
