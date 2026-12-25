@@ -31,5 +31,11 @@ check pass "$(decide $'git -C /nonexistent commit -F - <<\'EOF\'\nExplain why gi
 check block "$(decide $'gh pr create --title x --body-file - <<\'EOF\'\nOne — two\nEOF')" "heredoc body with a dash"
 check block "$(decide $'cat <<\'EOF\' > a\nhi\nEOF\ngit add -A')" "command after a heredoc"
 
+# Words the guard only sees after it decodes the JSON or removes a heredoc.
+check block "$(decide $'g<<Xit add -A\nX')" "command word split by a heredoc"
+check ask "$(decide $'git push -<<X-no-verify\nX')" "flag split by a heredoc"
+printf '{"tool_input":{"command":"%s0067it reset --hard"}}' '\u' | bash "$GUARD" >/dev/null 2>&1
+check 2 $? "command with an escaped letter"
+
 echo "$PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

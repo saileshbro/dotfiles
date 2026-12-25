@@ -6,9 +6,25 @@
 # Eased 2026-12-14: tagged stash push/apply, branch -D on fix/feat/cc branches, checkout -- and
 # restore on one explicit path, and merge --ff-only / --abort.
 
+# This runs before every Bash call, and each rule below starts several processes. No rule can match
+# without one of these words, so most commands leave here after one. The last two patterns cover words
+# that only appear once the CODE step removes a heredoc or a >&1 from the middle of them.
+may_match() {
+  case "$1" in
+    *"git "* | *"gh "* | *xcodebuild* | *[[:alpha:]-]"<<"* | *">&"[0-9][[:alpha:]]*) return 0 ;;
+  esac
+  return 1
+}
+
 INPUT=$(cat)
+# JSON can spell a letter as a unicode escape, so text holding one is decoded before it is judged.
+case "$INPUT" in *'\u'*) ;; *) may_match "$INPUT" || exit 0 ;; esac
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 [ -z "$COMMAND" ] && exit 0
+may_match "$COMMAND" || exit 0
+
+# A rule is only worth its processes when the command holds the word the rule looks for.
+says() { [[ "$COMMAND" == *"$1"* ]]; }
 
 G='git( +-C +[^ ]+| +-c +[^ ]+)*'
 
@@ -25,21 +41,21 @@ single_path() {
 }
 
 # Stash: a tagged push and an apply of a named entry are allowed. Bare stash, pop, drop, clear, save stay blocked.
-if echo "$COMMAND" | grep -qE "$G +stash( +(push|pop|apply|drop|clear|save|-u|-k|--)| *($|[;&|]))"; then
+if says stash && echo "$COMMAND" | grep -qE "$G +stash( +(push|pop|apply|drop|clear|save|-u|-k|--)| *($|[;&|]))"; then
   if echo "$COMMAND" | grep -qE "$G +stash +push( +[^ ;&|]+)* +-m +[^ ;&|]+" ||
      echo "$COMMAND" | grep -qE "$G +stash +apply +[^ ;&|]+"; then :
   else
     block "git stash (only 'stash push -m <tag>' and 'stash apply <entry>' are allowed)"
   fi
 fi
-echo "$COMMAND" | grep -qE "$G +reset +(.* )?--hard" && block "git reset --hard"
-if echo "$COMMAND" | grep -qE "$G +checkout +(.* )?--( |$)"; then
+says reset && echo "$COMMAND" | grep -qE "$G +reset +(.* )?--hard" && block "git reset --hard"
+if says checkout && echo "$COMMAND" | grep -qE "$G +checkout +(.* )?--( |$)"; then
   REST=$(echo "$COMMAND" | grep -oE "checkout +(.* )?-- +[^;&|]*" | head -1 | sed -E 's/^.*-- +//')
   single_path "$REST" || block "git checkout -- (only one explicit path is allowed)"
 fi
-echo "$COMMAND" | grep -qE "$G +checkout +(.* )?--(ours|theirs)" && block "git checkout --ours/--theirs"
-echo "$COMMAND" | grep -qE "$G +checkout +\.( |$)" && block "git checkout ."
-if echo "$COMMAND" | grep -qE "$G +restore( |$)"; then
+says checkout && echo "$COMMAND" | grep -qE "$G +checkout +(.* )?--(ours|theirs)" && block "git checkout --ours/--theirs"
+says checkout && echo "$COMMAND" | grep -qE "$G +checkout +\.( |$)" && block "git checkout ."
+if says restore && echo "$COMMAND" | grep -qE "$G +restore( |$)"; then
   if ! echo "$COMMAND" | grep -qE "$G +restore +--staged( +[^-][^ ]*)+ *($|[;&|])"; then
     REST=$(echo "$COMMAND" | grep -oE "restore +[^;&|]*" | head -1 | sed -E 's/^restore +//')
     # `restore <one path>` and `restore --worktree <one path>` are fine; --source and the rest are not.
@@ -47,15 +63,15 @@ if echo "$COMMAND" | grep -qE "$G +restore( |$)"; then
     single_path "$REST" || block "git restore (only --staged, or one explicit path, is allowed)"
   fi
 fi
-echo "$COMMAND" | grep -qE "$G +clean +(.* )?-[a-zA-Z]*f" && block "git clean -f"
-if echo "$COMMAND" | grep -qE "$G +branch +(.* )?-D( |$)"; then
+says clean && echo "$COMMAND" | grep -qE "$G +clean +(.* )?-[a-zA-Z]*f" && block "git clean -f"
+if says branch && echo "$COMMAND" | grep -qE "$G +branch +(.* )?-D( |$)"; then
   NAMES=$(echo "$COMMAND" | grep -oE "branch +(.* )?-D +[^;&|]*" | head -1 | sed -E 's/^.*-D +//' | tr ' ' '\n' | sed '/^$/d')
   { [ -n "$NAMES" ] && ! echo "$NAMES" | grep -qvE '^(fix|feat|cc)/[^ ]+$'; } || block "git branch -D (only fix/, feat/ and cc/ branches)"
 fi
-if echo "$COMMAND" | grep -qE "$G +merge( |$)"; then
+if says merge && echo "$COMMAND" | grep -qE "$G +merge( |$)"; then
   echo "$COMMAND" | grep -qE "$G +merge +(.* )?(--ff-only|--abort)( |$)" || block "git merge (rebase only; --ff-only and --abort are allowed)"
 fi
-echo "$COMMAND" | grep -qE "$G +push +(.* )?(-f|--force)( |$)" && block "git push --force (use --force-with-lease)"
+says push && echo "$COMMAND" | grep -qE "$G +push +(.* )?(-f|--force)( |$)" && block "git push --force (use --force-with-lease)"
 
 # The repo a git subcommand runs in: `git -C <dir>`, else the last `cd <dir>` before it, else the session cwd.
 repo_dir() {
@@ -82,7 +98,7 @@ added_paths() {
 }
 
 # Default branches take work through a PR: never pushed to straight, never committed on.
-if echo "$COMMAND" | grep -qE "$G +push( +[^ ;&|]+)* +([^ ;&|]*:)?(refs/heads/)?(dev|main|master)( |$|[;&|])"; then
+if says push && echo "$COMMAND" | grep -qE "$G +push( +[^ ;&|]+)* +([^ ;&|]*:)?(refs/heads/)?(dev|main|master)( |$|[;&|])"; then
   PDIR=$(repo_dir push)
   if is_leocuts "$PDIR" && echo "$COMMAND" | grep -qE "$G +push( +-[a-zA-Z-]+)*( +origin)? +main( +[0-9]*>&?[^ ;&|]*)* *($|[;&|])" &&
      [ "$(git -C "$PDIR" symbolic-ref --short -q HEAD 2>/dev/null)" = "main" ] &&
@@ -94,7 +110,7 @@ if echo "$COMMAND" | grep -qE "$G +push( +[^ ;&|]+)* +([^ ;&|]*:)?(refs/heads/)?
   fi
 fi
 
-if echo "$COMMAND" | grep -qE "$G +commit( |$)"; then
+if says commit && echo "$COMMAND" | grep -qE "$G +commit( |$)"; then
   DIR=$(repo_dir commit)
   BRANCH=$(git -C "$DIR" symbolic-ref --short -q HEAD 2>/dev/null)
   case "$BRANCH" in
@@ -112,6 +128,11 @@ fi
 # Rules added 2026-12-22, moved here from prose in the rules folder. CODE is the command with heredoc
 # bodies, quoted text and comments removed, so these rules never fire on text that is only mentioned.
 # A command handed to a shell in quotes (bash -c "...") keeps its quoted text.
+# Every rule from here on needs one of these words, or one put together by the CODE step (see may_match).
+case "$COMMAND" in
+  *add* | *commit* | *merge* | *land* | *"gh "* | *--no-verify* | *xcodebuild* | *[[:alpha:]-]"<<"* | *">&"[0-9][[:alpha:]]*) ;;
+  *) exit 0 ;;
+esac
 CODE=$(printf '%s\n' "$COMMAND" | perl -0pe '
   s/<<-?\s*(["\x27]?)(\w+)\1([^\n]*)\n(?:.*?\n)?\s*\2(?=\n|\z)/$3/sg;
   unless (/\b(?:ba|z|da)?sh\s+-\w*c\b/) { s/\x27[^\x27]*\x27/Q/g; s/"(?:\\.|[^"\\])*"/Q/sg; }

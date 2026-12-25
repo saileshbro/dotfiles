@@ -49,3 +49,12 @@ pass	pgrep -f "xcodebuild test" | head -2
 pass	bash -c 'tail .logs/a.log; pgrep -f "xcodebuild test" | head -2'
 block	DEVELOPER_DIR=/x xcodebuild build -scheme A | tail -3
 pass	sed -i '' 's/—/,/' a.md && git -C /nonexistent commit -m "Drop dashes"
+block	xcodebuild>&1 build | tail
+block	xcode2>&1build build | tail
+pass	ls -la
+pass	echo "right through the night"
+block	ls && git checkout .
+block	ls; git restore --source HEAD a b
+block	cat a | git stash pop
+block	git checkout --theirs a
+block	git push origin main
