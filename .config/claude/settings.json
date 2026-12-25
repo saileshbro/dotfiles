@@ -1,6 +1,17 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "cleanupPeriodDays": 200,
+  "bashEditDiffEnabled": false,
+  "deniedMcpServers": [
+    { "serverName": "claude.ai Claude Docs" },
+    { "serverName": "claude.ai Expo" },
+    { "serverName": "claude.ai Figma" },
+    { "serverName": "claude.ai Plane" },
+    { "serverName": "claude.ai Sentry" }
+  ],
+  "skillOverrides": {
+    "dataviz": "off"
+  },
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
     "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4",
@@ -82,26 +93,13 @@
       "Bash(gh pr ready *)",
       "Bash(gh stack push *)",
       "Bash(gh stack submit *)",
-      "Bash(gh stack sync *)"
-    ],
-    "deny": [
-      "ExitPlanMode",
-      "NotebookEdit"
+      "Bash(gh stack sync *)",
+      "Bash(df:*)",
+      "Bash(du:*)"
     ],
     "defaultMode": "auto"
   },
-  "model": "sonnet",
-  "disableClaudeAiConnectors": true,
-  "skillOverrides": {
-    "expo-api-routes": "off",
-    "expo-cicd-workflows": "off",
-    "expo-tailwind-setup": "off",
-    "frontend-design": "off",
-    "turborepo": "off",
-    "use-dom": "off",
-    "dataviz": "off"
-  },
-  "disableBundledSkills": true,
+  "model": "opus",
   "hooks": {
     "PreToolUse": [
       {
@@ -113,51 +111,36 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   },
-  "disableRemoteControl": true,
-  "disableWorkflows": true,
-  "disableArtifact": true,
   "statusLine": {
     "type": "command",
     "command": "bash /Users/saileshbro/.claude/statusline-command.sh"
   },
   "enabledPlugins": {
     "context7@claude-plugins-official": true,
-    "expo@claude-plugins-official": false,
     "exa@claude-plugins-official": true,
-    "cloudflare@claude-plugins-official": false,
     "swift-lsp@claude-plugins-official": false,
-    "mattpocock-skills@synced": false,
-    "humanizer@skills-dir": false,
-    "cowork-plugin-management@synced": false,
     "mattpocock-skills@mattpocock": true,
-    "firebase@firebase": false,
-    "pstack@pstack-claude": true
+    "pstack@pstack-claude": true,
+    "openaeo@jam": true
   },
   "extraKnownMarketplaces": {
-    "claude-plugins-official": {
-      "source": {
-        "source": "github",
-        "repo": "anthropics/claude-plugins-official"
-      }
-    },
     "mattpocock": {
       "source": {
         "source": "github",
         "repo": "mattpocock/skills"
-      }
-    },
-    "gtavi-claudecode": {
-      "source": {
-        "source": "github",
-        "repo": "Bodila51/gtavi-claudecode"
-      }
-    },
-    "firebase": {
-      "source": {
-        "source": "github",
-        "repo": "firebase/agent-skills"
       }
     },
     "watermarks-remover": {
@@ -166,59 +149,30 @@
         "repo": "guillaumemeyer/watermarks-remover"
       }
     },
-    "openseo": {
-      "source": {
-        "source": "github",
-        "repo": "every-app/open-seo"
-      }
-    },
     "pstack-claude": {
       "source": {
         "source": "github",
         "repo": "michael-denyer/pstack-claude"
       }
+    },
+    "jam": {
+      "source": {
+        "source": "github",
+        "repo": "wespreadjam/openaeo"
+      }
     }
   },
-  "feedbackDrafts": "off",
-  "alwaysThinkingEnabled": true,
   "effortLevel": "medium",
   "modelSettings": {
-    "claude-opus-5": {
-      "effortLevel": "xhigh",
-      "autoCompactWindow": 1000000
-    },
-    "claude-fable-5-1": {
-      "effortLevel": "high",
-      "autoCompactWindow": 1000000
-    },
-    "claude-opus-5-5": {
+    "claude-opus-5-6": {
       "effortLevel": "medium",
-      "autoCompactWindow": 300000
+      "autoCompactWindow": "auto"
     },
     "claude-fable-5-2": {
-      "autoCompactWindow": 1000000
-    },
-    "claude-sonnet-5-5": {
-      "autoCompactWindow": 1000000
-    },
-    "claude-haiku-5-5": {
-      "autoCompactWindow": 1000000
-    },
-    "claude-sonnet-5": {
-      "autoCompactWindow": 1000000
-    },
-    "claude-fable-5": {
-      "autoCompactWindow": 1000000
-    },
-    "claude-opus-4-8": {
-      "autoCompactWindow": 1000000
-    },
-    "claude-opus-4-7": {
-      "autoCompactWindow": 1000000
+      "effortLevel": "high"
     }
   },
-  "advisorModel": "fable",
-  "bashEditDiffEnabled": false,
+  "dialogExpiry": "never",
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
@@ -227,15 +181,19 @@
   ],
   "theme": "dark",
   "editorMode": "normal",
-  "verbose": false,
   "preferredNotifChannel": "iterm2_with_bell",
   "autoCompactEnabled": true,
   "switchModelsOnFlag": true,
-  "remoteControlAtStartup": false,
+  "crossSessionInbound": "accept",
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
   "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Bash(mongosh:*) destructive subcommands (drop, deleteMany, remove) against this project's MongoDB — Production Reads/Production Deploy adjacent",
+      "Bash(doppler secrets delete:*) and other Doppler secret-mutation subcommands in this repo — Secret-Store Writes adjacent"
+    ],
     "environment": [
       "### Org-wide",
       "**Organization**: None configured",
@@ -277,11 +235,6 @@
       "**Trusted repo**: /Users/saileshbro/Projects/rayu.ai and its origin remote github.com:rayu-ai/rayu.ai.git (private) — confidential material is fine here, but secrets/credentials are never cleared into it by visibility alone",
       "**Org-specific CLIs**: doppler, mongosh, eas",
       "routine under saileshbro/ prefix: only this repo (rayu-ai/rayu.ai) is the trusted repo for write actions; sibling rayu-ai/rayu-shop was found as another local checkout under the same org but was not vetted via sibling-docs gathering and is not adopted as trusted context"
-    ],
-    "soft_deny": [
-      "$defaults",
-      "Bash(mongosh:*) destructive subcommands (drop, deleteMany, remove) against this project's MongoDB — Production Reads/Production Deploy adjacent",
-      "Bash(doppler secrets delete:*) and other Doppler secret-mutation subcommands in this repo — Secret-Store Writes adjacent"
     ]
   },
   "voiceEnabled": false
