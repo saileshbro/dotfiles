@@ -59,3 +59,8 @@ block	cat a | git stash pop
 block	git checkout --theirs a
 block	git checkout -- a b
 block	git push origin main
+pass	git restore -- a.txt
+block	git restore -- a.txt b.txt
+block	git restore -- .
+pass	git branch -D backup/x tmp/y
+block	git branch -D backup/x other

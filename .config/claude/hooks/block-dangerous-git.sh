@@ -54,14 +54,14 @@ if says restore && echo "$COMMAND" | grep -qE "$G +restore( |$)"; then
   if ! echo "$COMMAND" | grep -qE "$G +restore +--staged( +[^-][^ ]*)+ *($|[;&|])"; then
     REST=$(echo "$COMMAND" | grep -oE "restore +[^;&|]*" | head -1 | sed -E 's/^restore +//')
     # `restore <one path>` and `restore --worktree <one path>` are fine; --source and the rest are not.
-    REST=$(echo "$REST" | sed -E 's/^(--worktree|-W) +//')
+    REST=$(echo "$REST" | sed -E 's/^(--worktree|-W) +//; s/^-- +//')
     single_path "$REST" || block "git restore (only --staged, or one explicit path, is allowed)"
   fi
 fi
 says clean && echo "$COMMAND" | grep -qE "$G +clean +(.* )?-[a-zA-Z]*f" && block "git clean -f"
 if says branch && echo "$COMMAND" | grep -qE "$G +branch +(.* )?-D( |$)"; then
   NAMES=$(echo "$COMMAND" | grep -oE "branch +(.* )?-D +[^;&|]*" | head -1 | sed -E 's/^.*-D +//' | tr ' ' '\n' | sed '/^$/d')
-  { [ -n "$NAMES" ] && ! echo "$NAMES" | grep -qvE '^(fix|feat|cc)/[^ ]+$'; } || block "git branch -D (only fix/, feat/ and cc/ branches)"
+  { [ -n "$NAMES" ] && ! echo "$NAMES" | grep -qvE '^(fix|feat|cc|backup|tmp)/[^ ]+$'; } || block "git branch -D (only fix/, feat/, cc/, backup/ and tmp/ branches)"
 fi
 if says merge && echo "$COMMAND" | grep -qE "$G +merge( |$)"; then
   echo "$COMMAND" | grep -qE "$G +merge +(.* )?(--ff-only|--abort)( |$)" || block "git merge (rebase only; --ff-only and --abort are allowed)"
