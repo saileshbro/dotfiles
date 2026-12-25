@@ -52,6 +52,7 @@ themes/tinacious-theme/*.vsix
 !.config/claude/hooks/
 .config/claude/hooks/*
 !.config/claude/hooks/block-dangerous-git.sh
+!.config/claude/hooks/rex-tabs.py
 
 # Hermes Agent home (lives at ~/.hermes → symlink to .config/hermes).
 # Secrets, runtime state, generated data, and the Hermes source must NEVER be

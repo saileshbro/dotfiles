@@ -119,6 +119,23 @@
             "type": "command",
             "command": "/bin/sh -c 'rex __internal session-start --agent claude 2>/dev/null || true'",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "/bin/sh -c '~/.claude/hooks/rex-tabs.py 2>/dev/null || true'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c '~/.claude/hooks/rex-tabs.py 2>/dev/null || true'",
+            "timeout": 10,
+            "async": true
           }
         ]
       }
