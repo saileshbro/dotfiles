@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Fail when a tracked config file does not parse. Run from a dotfiles checkout.
+
+JSON, TOML, bash and zsh. Editor settings may hold comments and trailing commas.
+"""
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("this needs Python 3.11 or newer, for example: brew install python")
+sys.dont_write_bytecode = True
+
+import json
+import re
+import shutil
+import subprocess
+import tomllib
+from pathlib import Path
+
+import jsonc
+
+WITH_COMMENTS = re.compile(r"\.jsonc$|/(vscode|zed|nvim|cursor|opencode|copilot|gemini)/")
+
+
+def shell_of(path):
+    if path.name in (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".alias", ".functions") or path.suffix == ".zsh":
+        return "zsh"
+    if path.suffix == ".sh":
+        return "bash"
+    if path.suffix:
+        return None
+    with path.open("rb") as file:
+        first = file.readline(80)
+    return "bash" if first.startswith(b"#!") and b"bash" in first else None
+
+
+def problem(path):
+    if path.suffix in (".json", ".jsonc"):
+        text = path.read_text()
+        (jsonc if WITH_COMMENTS.search(str(path)) else json).loads(text)
+    elif path.suffix == ".toml":
+        tomllib.loads(path.read_text())
+    elif shell := shell_of(path):
+        if not shutil.which(shell):
+            return f"{shell} is not installed"
+        result = subprocess.run([shell, "-n", str(path)], capture_output=True, text=True)
+        if result.returncode:
+            return result.stderr.strip()
+
+
+def main():
+    listed = subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+    failed = checked = 0
+    for path in map(Path, filter(None, listed.split("\0"))):
+        if path.is_symlink() or not path.is_file():
+            continue
+        checked += 1
+        try:
+            message = problem(path)
+        except (ValueError, OSError) as error:
+            message = str(error)
+        if message:
+            failed += 1
+            print(f"FAIL {path}: {message}")
+    print(f"config files: {checked} tracked, {failed} broken")
+    return 1 if failed or not checked else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

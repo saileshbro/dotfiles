@@ -1,34 +1,43 @@
 #!/usr/bin/env bash
 # git pr — local stand-in for `gh pr merge --rebase`, plus a sync.
 #
-#   git pr merge <number>... [--dry]   several PRs run in order, stopping at the first failure
+#   git pr merge <number>... [--dry] [--into-parent]
+#                                   several PRs run in order, stopping at the first failure
 #   git pr sync  <number>... [--dry]   steps 1-4 only: rebase the PR branch onto
 #                                   its base and force-with-lease push it
 #
 # What it does, in order:
 #   1. gh pr view     read the PR's head and base branch names
 #   2. git fetch      origin, so everything below sees current remotes
-#   3. git rebase     origin/<base> <head>  (head is created from origin/<head>
-#                     if you have no local copy; rebase.autostash covers a dirty tree)
+#   3. git rebase     origin/<base> <head>, in the worktree that has <head> checked
+#                     out, else in a temporary one. Your checkout never moves.
 #   4. git push       <head> with --force-with-lease, so the PR head is the rebased tip
 #   5. git push       <head>:<base>, fast-forward only. GitHub marks the PR merged
 #                     the moment its head commit is contained in its base. No merge
 #                     commit, no squash: history lands exactly as reviewed.
-#   6. update the local <base> to origin/<base>
+#   6. update the local <base>, only when that is a fast-forward. The PR is already
+#      merged by then, so a <base> that cannot move is a warning and exit 0.
 #
 # Always rebase, always fast-forward. If the base moved between step 3 and 5 the
 # push is rejected (never forced); run it again.
 #
-# Branches checked out in another worktree are handled by running the git
-# commands inside that worktree.
+# merge refuses when:
+#   - <head> has local commits that origin does not: the PR never showed them.
+#   - <base> is the branch of another PR: the commits would land there and not on
+#     the trunk. Use git stack merge, or --into-parent if that is what you want.
+#     Branches named in git config pr.trunk count as trunks.
+#   - the worktree that has <head> has uncommitted edits and needs a rebase.
+#
+# Tests: bash .config/git/tests/run.sh
 set -euo pipefail
 
 die() { printf 'git pr: %s\n' "$*" >&2; exit 1; }
 say() { printf 'git pr: %s\n' "$*"; }
+warn() { printf 'git pr: warning: %s\n' "$*" >&2; }
 
 usage() {
   cat >&2 <<'EOF'
-usage: git pr merge|sync <number>... [--dry]
+usage: git pr merge|sync <number>... [--dry] [--into-parent]
 EOF
   exit 2
 }
@@ -44,10 +53,11 @@ worktree_of() {
 cmd=$1; shift
 case $cmd in merge|sync) ;; *) usage ;; esac
 
-nums=() dry=0
+nums=() dry=0 into_parent=0
 for a in "$@"; do
   case $a in
     --dry) dry=1 ;;
+    --into-parent) into_parent=1 ;;
     -*) usage ;;
     *) [[ $a =~ ^[0-9]+$ ]] || usage; nums+=("$a") ;;
   esac
@@ -57,6 +67,7 @@ done
 # Several PRs: run them one at a time, in the order given, stop at the first failure.
 if [ ${#nums[@]} -gt 1 ]; then
   flags=(); [ "$dry" = 1 ] && flags+=(--dry)
+  [ "$into_parent" = 1 ] && flags+=(--into-parent)
   done_list=()
   for n in "${nums[@]}"; do
     say "--- #$n ---"
@@ -82,6 +93,25 @@ IFS=$'\t' read -r state head base cross <<<"$info"
 
 say "PR #$num: $head -> $base"
 
+# A base that is itself a PR branch swallows the merge: the commits land there, not on the trunk.
+is_trunk() {
+  case $1 in main|master|dev|develop|staging) return 0 ;; esac
+  [ "$(git symbolic-ref -q --short refs/remotes/origin/HEAD || true)" = "origin/$1" ] ||
+    git config --get-all pr.trunk | grep -qxF -- "$1"
+}
+if [ "$cmd" = merge ] && [ "$into_parent" = 0 ] && ! is_trunk "$base"; then
+  parents=$(gh pr list --head "$base" --state all --json number,state,headRefOid \
+    --jq '.[] | select(.state != "CLOSED") | [.number, .state, .headRefOid] | @tsv') ||
+    die "could not check whether $base is the branch of another PR"
+  tip=$(git rev-parse -q --verify "refs/remotes/origin/$base" || true)
+  while IFS=$'\t' read -r parent pstate poid; do
+    [ -n "$parent" ] || continue
+    # A merged PR whose branch moved on since is a long-lived branch, not a finished one.
+    [ "$pstate" = OPEN ] || [ "$poid" = "$tip" ] || continue
+    die "the base of #$num is $base, the branch of PR #$parent. For a stack, use git stack merge or gh pr edit $num --base <trunk>. For a long-lived branch, pass --into-parent, or allow it for good: git config --add pr.trunk $base"
+  done <<<"$parents"
+fi
+
 if [ "$dry" = 1 ]; then
   cat <<EOF
 git fetch origin
@@ -91,68 +121,96 @@ EOF
   [ "$cmd" = sync ] && exit 0
   cat <<EOF
 git push origin $head:$base
-(update local $base to origin/$base)
+(fast-forward local $base to origin/$base, if it can)
 EOF
   exit 0
 fi
 
-orig_branch=$(git symbolic-ref -q --short HEAD || true)
-
 git fetch origin
 
-# Local head branch: create from origin when missing, otherwise it is "pulled"
-# by the rebase below (rebase onto base replays any local-only commits too).
+# Local head branch: create from origin when missing.
 if ! git show-ref --verify --quiet "refs/heads/$head"; then
   git branch --track "$head" "origin/$head"
 fi
 
-# If the local head is behind origin, bring it up first so we never rebase a stale copy.
-if ! git merge-base --is-ancestor "origin/$head" "$head"; then
-  if git merge-base --is-ancestor "$head" "origin/$head"; then
-    wt=$(worktree_of "$head")
-    if [ -n "$wt" ]; then
-      git -C "$wt" pull --ff-only origin "$head"
-    else
-      git branch -f "$head" "origin/$head"
-    fi
-  else
-    die "local $head and origin/$head have diverged; reconcile them first"
-  fi
-fi
-
 wt=$(worktree_of "$head")
-if [ -n "$wt" ]; then
-  git -C "$wt" rebase "origin/$base" "$head"
-else
-  git rebase "origin/$base" "$head"
-  wt=$(pwd)
+[ -z "$wt" ] || [ -d "$wt" ] || die "$head is checked out in $wt, which is gone. Run git worktree prune, then try again"
+
+# If the local head is behind origin, bring it up first so we never rebase a stale copy.
+if ! git merge-base --is-ancestor "refs/remotes/origin/$head" "refs/heads/$head"; then
+  git merge-base --is-ancestor "refs/heads/$head" "refs/remotes/origin/$head" ||
+    die "local $head and origin/$head have diverged; reconcile them first"
+  if [ -n "$wt" ]; then
+    git -C "$wt" merge --ff-only "origin/$head"
+  else
+    git branch -f "$head" "origin/$head"
+  fi
+elif [ "$cmd" = merge ]; then
+  ahead=$(git rev-list --count "refs/remotes/origin/$head..refs/heads/$head")
+  [ "$ahead" = 0 ] ||
+    die "$head has $ahead local commit(s) that PR #$num does not show. Push them first: git push origin $head"
 fi
 
-git push --force-with-lease origin "$head"
+tmp=
+if [ -z "$wt" ]; then
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/git-pr.XXXXXX")
+  wt=$tmp/$num
+  git worktree add --quiet "$wt" "$head" || { rmdir "$tmp"; die "could not make a worktree for $head"; }
+fi
+drop_tmp() {
+  [ -n "$tmp" ] || return 0
+  git worktree remove "$wt" && rmdir "$tmp" || warn "left a temporary worktree at $wt"
+  tmp=
+}
+
+# Your git config may turn both on. Autostash can leave a dirty worktree in conflict and still exit 0,
+# and update-refs would move local branches that this never pushes.
+if ! git -C "$wt" rebase --no-autostash --no-update-refs "refs/remotes/origin/$base"; then
+  if [ ! -d "$(git -C "$wt" rev-parse --absolute-git-dir)/rebase-merge" ] &&
+     [ ! -d "$(git -C "$wt" rev-parse --absolute-git-dir)/rebase-apply" ]; then
+    drop_tmp
+    die "the rebase of $head did not start (uncommitted edits in its worktree?); nothing was pushed"
+  fi
+  cat >&2 <<EOF
+git pr: $head conflicts with origin/$base. Nothing was pushed.
+  resolve in: $wt
+  then:       git -C $wt rebase --continue
+              git push --force-with-lease origin $head
+              git pr $cmd $num
+  give up:    git -C $wt rebase --abort
+EOF
+  [ -z "$tmp" ] || printf '  afterwards: git worktree remove %s\n' "$wt" >&2
+  exit 1
+fi
+drop_tmp
+
+git push --force-with-lease origin "refs/heads/$head"
 
 if [ "$cmd" = sync ]; then
-  # A rebase outside a worktree checks out $head; go back where we were.
-  if [ -n "$orig_branch" ] && [ "$orig_branch" != "$head" ] && [ "$wt" = "$(pwd)" ]; then
-    git switch "$orig_branch" >/dev/null 2>&1 || true
-  fi
   say "synced #$num: $head rebased onto origin/$base and pushed"
   exit 0
 fi
-git push origin "$head:$base"   # plain push: fails rather than forcing if not a fast-forward
+git push origin "refs/heads/$head:refs/heads/$base"   # plain push: fails rather than forcing if not a fast-forward
 
-# Update local base without merging: fast-forward only.
-git fetch origin
-base_wt=$(worktree_of "$base")
-if [ -n "$base_wt" ]; then
-  git -C "$base_wt" merge --ff-only "origin/$base" >/dev/null
-elif git show-ref --verify --quiet "refs/heads/$base"; then
-  git branch -f "$base" "origin/$base"
-fi
-
-# Leave the checkout somewhere sensible if the merged branch is the one we were on.
-if [ "$orig_branch" = "$head" ] && [ -z "$base_wt" ] && git show-ref --verify --quiet "refs/heads/$base"; then
-  git switch "$base" >/dev/null 2>&1 || true
-fi
-
+# The PR is merged from here on, so nothing below may fail the command.
 say "merged #$num: $head fast-forwarded into $base and pushed"
+
+update_base() {
+  local base_wt
+  git show-ref --verify --quiet "refs/heads/$base" || return 0
+  git fetch --quiet origin || { warn "could not fetch, so local $base was left where it was"; return 0; }
+  if ! git merge-base --is-ancestor "refs/heads/$base" "refs/remotes/origin/$base"; then
+    warn "local $base has commits that origin/$base does not, so it was left where it was"
+    return 0
+  fi
+  base_wt=$(worktree_of "$base")
+  if [ -z "$base_wt" ]; then
+    git branch -f "$base" "origin/$base" >/dev/null || warn "local $base was left where it was"
+  elif ! git -C "$base_wt" merge --quiet --ff-only "origin/$base"; then
+    warn "local $base is behind: uncommitted edits in $base_wt touch the same files. Commit them, then run git -C $base_wt pull --rebase"
+  fi
+}
+update_base || warn "local $base was left where it was"
+
 say "the remote branch and local worktree/branch are left alone; clean up with gwrm / git branch -d"
+exit 0

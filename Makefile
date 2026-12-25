@@ -1,7 +1,7 @@
 # Dotfiles Management with GNU Stow
 # This Makefile handles symlinking dotfiles and managing aliases
 
-.PHONY: all delete setup-aliases clean-aliases setup setup-with-aliases clean install-fonts sync-themes setup-terminal install-vscode-theme setup-secrets setup-mcp-env setup-hermes clean-hermes setup-agent-homes clean-agent-homes
+.PHONY: all delete setup-aliases clean-aliases setup setup-with-aliases clean install-fonts sync-themes setup-terminal install-vscode-theme setup-secrets setup-mcp-env setup-hermes clean-hermes setup-agent-homes clean-agent-homes check check-repo
 
 THEME_DIR := themes/tinacious-theme
 THEME_VERSION := $(shell node -p "require('./$(THEME_DIR)/package.json').version" 2>/dev/null)
@@ -187,6 +187,18 @@ setup-aliases: setup-secrets setup-mcp-env setup-hermes setup-agent-homes
 clean-aliases:
 	@echo "Cleaning up symlinks and XDG directories..."
 	@echo "Cleanup complete!"
+
+# Everything check-repo does, plus how long the agents on this Mac keep their history.
+check: check-repo
+	@.config/dotfiles/bin/check-agent-history
+
+# Checks that need only the checkout, so CI runs them too. Any tracked tests/run.sh joins by itself.
+check-repo:
+	@.config/dotfiles/bin/check-config
+	@.config/dotfiles/bin/check-agent-history --repo .
+	@failed=0; for t in $$(git ls-files '*/tests/run.sh'); do \
+		echo "$$t"; bash "$$t" || failed=1; \
+	done; exit $$failed
 
 # Full setup: symlink dotfiles only (no aliases by default)
 setup: all

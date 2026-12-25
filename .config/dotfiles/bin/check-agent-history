@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Fail when a coding agent on this Mac deletes its history before six months.
+
+  check-agent-history                check the live settings in $HOME
+  check-agent-history --repo DIR     check only the settings tracked in a dotfiles checkout
+  check-agent-history --home DIR     check another home folder
+
+A folder that looks like an agent's and is not listed below also fails: find out how long it
+keeps sessions, then add it to CHECKED, KEEPS or NOT_AGENTS.
+Tests: bash .config/dotfiles/tests/run.sh
+"""
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("this needs Python 3.11 or newer, for example: brew install python")
+sys.dont_write_bytecode = True
+
+import argparse
+import json
+import re
+import tomllib
+from pathlib import Path
+
+import jsonc
+
+MIN_DAYS = 183
+
+# Agents with a setting this script reads.
+CHECKED = {".claude", ".gemini", ".grok", ".codex", ".hermes"}
+
+# Agents with no age limit found in their settings, docs or binary when they were looked at in 2026-12.
+KEEPS = {
+    ".cursor", ".copilot", ".cline", ".factory", ".kimi", ".kimi-code", ".minimax", ".pi", ".t3",
+    ".dsh", ".zcode", "opencode", "kilo", "zed",
+}
+
+# Folders with session-like names that hold no coding agent history.
+NOT_AGENTS = {".lmstudio", "GitKrakenCLI"}
+
+SESSION_NAMES = (
+    "sessions", "archived_sessions", "session-state", "conversations", "chats", "threads",
+    "rollout", "history.jsonl",
+)
+
+
+class Unreadable(Exception):
+    pass
+
+
+def read(path):
+    """The text, or None when the file does not exist."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable(f"cannot read {path}: {error}")
+
+
+def load(path, parser=json):
+    """The parsed file, or {} when it does not exist."""
+    text = read(path)
+    if text is None:
+        return {}
+    try:
+        data = (tomllib if path.suffix == ".toml" else parser).loads(text)
+    except ValueError as error:
+        raise Unreadable(f"cannot parse {path}: {error}")
+    if not isinstance(data, dict):
+        raise Unreadable(f"{path} is not an object")
+    return data
+
+
+def table(data, key):
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def claude(path, default=30):
+    data = load(path)
+    days = data.get("cleanupPeriodDays")
+    if days is None:
+        days = default
+    if days is not None and not is_number(days):
+        return [f"{path}: cleanupPeriodDays is not a number"]
+    problems = []
+    if days is not None and days < MIN_DAYS:
+        problems.append(f"{path}: cleanupPeriodDays is {days}, needs {MIN_DAYS} or more (unset means 30)")
+    skip = str(table(data, "env").get("CLAUDE_CODE_SKIP_PROMPT_HISTORY", ""))
+    if skip not in ("", "0", "false"):
+        problems.append(f"{path}: CLAUDE_CODE_SKIP_PROMPT_HISTORY stops history being written")
+    return problems
+
+
+def gemini(path):
+    keep = table(table(load(path, jsonc), "general"), "sessionRetention")
+    if keep.get("enabled") is False:
+        return []
+    problems = []
+    age = str(keep.get("maxAge", "30d"))
+    match = re.fullmatch(r"(\d+)([hdwm])", age)
+    # Gemini counts m as months.
+    days = int(match[1]) * {"h": 1 / 24, "d": 1, "w": 7, "m": 30}[match[2]] if match else 0
+    if days < MIN_DAYS:
+        problems.append(f"{path}: general.sessionRetention.maxAge is {age}, needs {MIN_DAYS}d or more (unset means 30d)")
+    if "maxCount" in keep:
+        problems.append(f"{path}: general.sessionRetention.maxCount deletes sessions of any age")
+    return problems
+
+
+def grok(path):
+    days = table(load(path), "storage").get("cleanup_ttl_days")
+    if is_number(days) and days >= MIN_DAYS:
+        return []
+    return [f"{path}: storage.cleanup_ttl_days is {days}, needs {MIN_DAYS} or more (unset means 30 before Grok 1.0.38)"]
+
+
+def codex(path):
+    history = table(load(path), "history")
+    problems = []
+    if history.get("persistence") == "none":
+        problems.append(f"{path}: history.persistence is none, so prompts are not saved")
+    if "max_bytes" in history:
+        problems.append(f"{path}: history.max_bytes drops the oldest prompts")
+    return problems
+
+
+def hermes(path):
+    """Reads the two keys it needs from the sessions block, so no YAML package is required."""
+    text = re.sub(r"^[ \t]*#.*\n?", "", read(path) or "", flags=re.M)
+    if re.search(r"^sessions:[ \t]*[^\s#]", text, re.M):
+        return [f"{path}: sessions is written on one line, which this script cannot read"]
+    block = re.search(r"^sessions:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*\n)*)", text, re.M)
+    pairs = re.findall(r"^[ \t]+(\w+):[ \t]*([^\s#]+)", block[1], re.M) if block else []
+    keys = {key: value.strip("\"'") for key, value in pairs}
+    if keys.get("auto_prune", "false").lower() not in ("true", "yes", "on"):
+        return []
+    days = keys.get("retention_days", "90")
+    if days.isdigit() and int(days) >= MIN_DAYS:
+        return []
+    return [f"{path}: sessions.auto_prune is on with retention_days {days}, needs {MIN_DAYS} or more"]
+
+
+def holds_something(path):
+    return any(path.iterdir()) if path.is_dir() else path.suffix == ".jsonl" and path.exists()
+
+
+def unknown_agents(home):
+    listed = CHECKED | KEEPS | NOT_AGENTS
+    known = {(home / name).resolve() for name in listed}
+    known |= {(base / name).resolve() for base in (home / ".config", home / ".local/share") for name in listed}
+    # ~/.config/claude is the real home behind ~/.claude, so match the bare names there too.
+    names = listed | {name.lstrip(".") for name in listed}
+    found = {}
+    for base, pattern in ((home, ".*"), (home / ".config", "*"), (home / ".local/share", "*")):
+        for folder in sorted(base.glob(pattern)):
+            if not folder.is_dir() or folder.name in names or folder.resolve() in known:
+                continue
+            try:
+                has = [name for name in SESSION_NAMES if holds_something(folder / name)]
+            except OSError:
+                continue
+            if has:
+                found.setdefault(folder.resolve(), f"{folder}: not a known agent, but it has {', '.join(has)}. Add it to {Path(__file__).name}")
+    return list(found.values())
+
+
+def project_overrides(home):
+    """Project settings outrank the user file, so a short period there wins."""
+    for pattern in ("Projects/*/.claude/settings*.json", "Projects/*/*/.claude/settings*.json"):
+        yield from sorted(home.glob(pattern))
+
+
+def check_home(home):
+    checks = []
+    if (home / ".claude").exists():
+        checks.append((claude, home / ".claude/settings.json"))
+    managed = [home / ".claude/settings.local.json", home / ".claude/remote-settings.json",
+               Path("/Library/Application Support/ClaudeCode/managed-settings.json")]
+    for path in [*managed, *project_overrides(home)]:
+        checks.append((lambda p: claude(p, None), path))
+    if (home / ".gemini").exists():
+        checks.append((gemini, home / ".gemini/settings.json"))
+    if (home / ".grok").exists():
+        checks.append((grok, home / ".grok/config.toml"))
+    checks.append((codex, home / ".codex/config.toml"))
+    checks.append((hermes, home / ".hermes/config.yaml"))
+    return run(checks) + unknown_agents(home)
+
+
+def check_repo(repo):
+    config = repo / ".config"
+    return run([(claude, config / "claude/settings.json"), (gemini, config / "gemini/settings.json"),
+                (grok, config / "grok/config.toml"), (hermes, config / "hermes/config.yaml")])
+
+
+def run(checks):
+    problems = []
+    for check, path in checks:
+        try:
+            problems += check(path)
+        except Unreadable as error:
+            problems.append(str(error))
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Fail when a coding agent deletes its history before six months.")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--repo", type=Path)
+    where.add_argument("--home", type=Path)
+    args = parser.parse_args()
+    target = args.repo or args.home or Path.home()
+    if not target.is_dir():
+        parser.error(f"{target} is not a folder")
+    problems = check_repo(target) if args.repo else check_home(target)
+    for problem in problems:
+        print(f"FAIL {problem}")
+    if not problems:
+        print(f"agent history: {MIN_DAYS} days or more ({'tracked settings' if args.repo else target})")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
