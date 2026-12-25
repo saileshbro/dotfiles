@@ -4,7 +4,9 @@ PARKED=${MCP_PARK_DIR:-$HOME/.local/share/claude-mcp}
 CONFIG=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
 umask 077
 
-fail() { echo "mcp-park: $*" >&2; exit 1; }
+FAILED=0
+warn() { echo "mcp-park: $*" >&2; FAILED=1; }
+fail() { warn "$*"; exit 1; }
 
 usage() {
   cat >&2 <<USAGE
@@ -37,7 +39,7 @@ keys_unlike_parked() {
 project_copies() {
   jq -r --arg names "$1" '
     ($names | split("\n")) as $names | .projects // {} | to_entries[] | .key as $dir
-    | .value.mcpServers // {} | keys[] | select(IN($names[]))
+    | .value.mcpServers // {} | to_entries[] | select(.value.command) | .key | select(IN($names[]))
     | "\(.) has its own copy in \($dir), remove it with: (cd \($dir | @sh) && claude mcp remove -s local \(@sh))"' "$CONFIG"
 }
 
@@ -78,7 +80,7 @@ restore() {
   [ -n "$UNLIKE" ] || rm -f "$FILE"
   echo "restored $1"
   project_copies "$1"
-  [ -z "$UNLIKE" ] || fail "claude did not keep these keys of $1: $UNLIKE. The full settings stay in $FILE"
+  [ -z "$UNLIKE" ] || warn "claude did not keep these keys of $1: $UNLIKE. The full settings stay in $FILE"
 }
 
 list() {
@@ -103,3 +105,4 @@ for NAME in "$@"; do
   case "$NAME" in *[!A-Za-z0-9_-]*) fail "bad name $NAME" ;; esac
   "$VERB" "$NAME"
 done
+exit "$FAILED"

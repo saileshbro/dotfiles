@@ -46,6 +46,9 @@ check "refuses a remote server" "mcp-park: far is a remote server. It uses no me
 check "and leaves the config alone" "$WHOLE" "$(cat "$CONFIG")"
 check "and saves nothing" "" "$(ls "$MCP_PARK_DIR" 2> /dev/null)"
 
+jq --arg p "$PROJECT" '.projects[$p].mcpServers.far = .mcpServers.far' "$CONFIG" > "$CONFIG.new" && mv "$CONFIG.new" "$CONFIG"
+check "never offers to remove a remote copy, which would delete the shared login" "0" "$(mcp_park list | grep -c 'remove -s local')"
+
 check "parks a server" "parked rare" "$(mcp_park park rare)"
 check "it no longer starts everywhere" "null" "$(server rare)"
 check "the other server stays" "/bin/echo" "$(server daily | jq -r .command)"
@@ -75,6 +78,11 @@ check "restore names the key Claude dropped" "$(lines "restored odd" "mcp-park: 
 check "and keeps the full settings" "$ODD" "$(parked odd)"
 check "parking again does not replace them" "mcp-park: $MCP_PARK_DIR/odd.json holds other settings for odd (madeUp.deep), move it away first" "$(mcp_park park odd)"
 check "so they are still whole" "$ODD" "$(parked odd)"
+claude mcp remove -s user odd > /dev/null
+mcp_park park rare > /dev/null
+BOTH=$(mcp_park restore odd rare)
+check "a server with dropped keys fails the whole call" "1" "$?"
+check "but the next one is still restored" "restored rare $BEFORE" "$(printf '%s\n' "$BOTH" | tail -1) $(server rare)"
 
 DAILY=$(server daily)
 jq '{mcpServers: {daily: .mcpServers.daily}}' "$CONFIG" > "$MCP_PARK_DIR/daily.json"
