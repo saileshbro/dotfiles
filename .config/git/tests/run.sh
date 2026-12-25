@@ -3,7 +3,8 @@
 # Run: bash .config/git/tests/run.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 GIT_PR=${1:-$HERE/../bin/git-pr}
-ROOT=$(cd "$(mktemp -d)" && pwd -P)
+ROOT=$(mktemp -d) || exit 1
+ROOT=$(cd "$ROOT" && pwd -P) || exit 1
 trap 'rm -rf "$ROOT"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export HOME=$ROOT/home GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=$ROOT/gitconfig TMPDIR=$ROOT/tmp
