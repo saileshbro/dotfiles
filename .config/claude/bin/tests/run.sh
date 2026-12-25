@@ -16,26 +16,39 @@ server() { jq -cS --arg n "$1" '.mcpServers[$n]' "$CONFIG"; }
 parked() { jq -cS --arg n "$1" '.mcpServers[$n]' "$MCP_PARK_DIR/$1.json"; }
 copies() { jq -r '[.projects[] | select(.mcpServers.rare)] | length' "$CONFIG"; }
 
+REAL=$(command -v claude)
+JQ=$(command -v jq)
+export CONFIG REAL
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/claude" <<'STAND_IN'
+#!/bin/bash
+[ -z "$REAL" ] || [ "$2 $6" = "add-json -" ] || exec "$REAL" "$@"
+if [ "$4" = user ]; then AT='.mcpServers'; else AT='.projects[$p].mcpServers'; fi
+ENTRY=null
+FILTER="del($AT[\$n])"
+if [ "$2" = add-json ]; then
+  SETTINGS=$6
+  [ "$SETTINGS" != - ] || SETTINGS=$(cat)
+  ENTRY=$(printf '%s' "$SETTINGS" | jq -c '{type, url, command, args: (if .command then .args // [] else null end), env} | with_entries(select(.value != null))')
+  FILTER="$AT[\$n] = \$e"
+fi
+[ -f "$CONFIG" ] || echo '{}' > "$CONFIG"
+jq --arg n "$5" --arg p "$PWD" --argjson e "$ENTRY" "$FILTER" "$CONFIG" > "$CONFIG.new" && mv "$CONFIG.new" "$CONFIG"
+STAND_IN
+chmod +x "$TMP/bin/claude"
+if [ -z "$REAL" ]; then
+  echo "note claude is not installed, so a stand-in replaces it"
+elif [ -n "${CLAUDECODE:-}" ]; then
+  echo "note Claude refuses settings on stdin inside a session, so a stand-in adds servers back, run this in a terminal to use the real CLI"
+else
+  rm "$TMP/bin/claude"
+fi
+PATH=$TMP/bin:$PATH
+
 claude mcp add-json -s user rare '{"type":"stdio","command":"/bin/echo","args":["a b"],"env":{"KEY":"secret value"}}' > /dev/null
 claude mcp add-json -s user daily '{"type":"stdio","command":"/bin/echo","args":[]}' > /dev/null
 claude mcp add-json -s user far '{"type":"http","url":"https://far.invalid/mcp"}' > /dev/null
 BEFORE=$(server rare)
-REAL=$(command -v claude)
-JQ=$(command -v jq)
-mkdir -p "$TMP/bin"
-if [ -n "${CLAUDECODE:-}" ]; then
-  echo "note Claude refuses settings on stdin inside a session, so a stand-in adds servers back, run this in a terminal to use the real CLI"
-  cat > "$TMP/bin/claude" <<STAND_IN
-#!/bin/bash
-[ "\$2" = add-json ] || exec "$REAL" "\$@"
-[ "\$6" = - ] || exit 1
-ENTRY=\$(jq -c '{type, command, args: (.args // []), env} | with_entries(select(.value != null))')
-if [ "\$4" = user ]; then FILTER='.mcpServers[\$n] = \$e'; else FILTER='.projects[\$p].mcpServers[\$n] = \$e'; fi
-jq --arg n "\$5" --arg p "\$PWD" --argjson e "\$ENTRY" "\$FILTER" "$CONFIG" > "$CONFIG.new" && mv "$CONFIG.new" "$CONFIG"
-STAND_IN
-  chmod +x "$TMP/bin/claude"
-fi
-PATH=$TMP/bin:$PATH
 
 check "no arguments print the usage" "usage: mcp-park list" "$(mcp_park | head -1 | cut -c1-20)"
 check "an unknown verb prints the usage" "usage: mcp-park list" "$(mcp_park nope | head -1 | cut -c1-20)"
@@ -106,6 +119,8 @@ echo '{}' > "$MCP_PARK_DIR/two.json"
 claude_with() { zsh -fc 'source "$1"; shift; claude-with "$@"' zsh "$HERE/../../../zsh/.functions" "$@" 2>&1 < /dev/null; }
 check "passes parked servers to one session" "--mcp-config=$MCP_PARK_DIR/one.json --mcp-config=$MCP_PARK_DIR/two.json --model opus" "$(claude_with one,two --model opus)"
 check "names a server that is not parked" "claude-with: gone is not parked (mcp-park list)" "$(claude_with gone)"
-printf '#!/bin/sh\nrm -f "%s"/*.json\nexec "%s" "$@"\n' "$MCP_PARK_DIR" "$REAL" > "$TMP/bin/claude"
-check "the real CLI reads them when the arguments hold --" "$(lines "MCP config file not found: $MCP_PARK_DIR/one.json" "MCP config file not found: $MCP_PARK_DIR/two.json")" "$(claude_with one,two -p -- "-fix the flag" | grep "not found")"
+if [ -n "$REAL" ]; then
+  printf '#!/bin/sh\nrm -f "%s"/*.json\nexec "%s" "$@"\n' "$MCP_PARK_DIR" "$REAL" > "$TMP/bin/claude"
+  check "the real CLI reads them when the arguments hold --" "$(lines "MCP config file not found: $MCP_PARK_DIR/one.json" "MCP config file not found: $MCP_PARK_DIR/two.json")" "$(claude_with one,two -p -- "-fix the flag" | grep "not found")"
+fi
 exit $FAILED
