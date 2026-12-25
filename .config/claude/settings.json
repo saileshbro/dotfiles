@@ -17,7 +17,7 @@
     "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4",
     "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS": "4",
     "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1",
-    "CLAUDE_CODE_SHELL": "/bin/bash"
+    "CLAUDE_CODE_SHELL": "/opt/homebrew/bin/bash"
   },
   "attribution": {
     "commit": "",
