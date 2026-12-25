@@ -218,6 +218,7 @@
     }
   },
   "advisorModel": "fable",
+  "bashEditDiffEnabled": false,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
