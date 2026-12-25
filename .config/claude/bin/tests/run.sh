@@ -1,6 +1,7 @@
 #!/bin/bash
 HERE=$(cd "$(dirname "$0")" && pwd)
-TMP=$(cd "$(mktemp -d)" && pwd -P)
+TMP=$(mktemp -d) || exit 1
+TMP=$(cd "$TMP" && pwd -P) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP CLAUDE_CONFIG_DIR=$TMP/config MCP_PARK_DIR=$TMP/parked
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
