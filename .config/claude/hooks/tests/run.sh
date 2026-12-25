@@ -12,7 +12,7 @@ FAIL=0
 
 decide() {
   local OUT CODE
-  OUT=$(jq -n --arg c "$1" --arg d "$TMP" '{tool_input: {command: $c}, cwd: $d}' | bash "$GUARD" 2>>"$TMP/said")
+  OUT=$(jq -n --arg c "$1" --arg d "${2:-$TMP}" '{tool_input: {command: $c}, cwd: $d}' | /bin/bash "$GUARD" 2>>"$TMP/said")
   CODE=$?
   printf '%s\n' "$OUT" >> "$TMP/said"
   if [ $CODE -eq 2 ]; then echo block
@@ -27,6 +27,19 @@ check() {
 while IFS=$'\t' read -r WANT CMD; do
   [ -n "$WANT" ] && check "$WANT" "$(decide "$CMD")" "$CMD"
 done < "$HERE/cases.tsv"
+
+git init -q -b main "$TMP/repo"
+git init -q -b main "$TMP/other"
+while IFS=$'\t' read -r WANT B64; do
+  CMD=$(printf '%s' "$B64" | base64 -d)
+  check "$WANT" "$(printf '%s' "$CMD" | python3 -I "$HERE/../commit_after_new_branch.py" && echo pass || echo block)" "new branch: $CMD"
+done < <(jq -r '.[] | [.want, (.command | @base64)] | @tsv' "$HERE/new_branch_cases.json")
+check block "$(decide "git switch -c feat/x && cd $TMP/other && git commit -m x" "$TMP/repo")" "branch made in one repo, commit in another"
+check block "$(decide "git switch -c feat/x && command cd $TMP/other && git commit -m x" "$TMP/repo")" "command cd to another repo"
+check pass "$(decide "cd $TMP/repo && git switch -c feat/x && git commit -m x" "$TMP/other")" "cd before the branch is made"
+while IFS=$'\t' read -r WANT CMD; do
+  [ -n "$WANT" ] && check "$WANT" "$(decide "$CMD" "$TMP/repo")" "on main: $CMD"
+done < "$HERE/cases-on-main.tsv"
 
 check pass "$(decide $'git -C /nonexistent commit -F - <<\'EOF\'\nExplain why git add -A is blocked\nEOF')" "heredoc that mentions a command"
 check block "$(decide $'gh pr create --title x --body-file - <<\'EOF\'\nOne — two\nEOF')" "heredoc body with a dash"

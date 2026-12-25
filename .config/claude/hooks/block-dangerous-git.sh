@@ -105,17 +105,23 @@ if says push && echo "$COMMAND" | grep -qE "$G +push( +[^ ;&|]+)* +([^ ;&|]*:)?(
   fi
 fi
 
+commit_follows_new_branch() {
+  printf '%s' "$COMMAND" | python3 -I "$(dirname "${BASH_SOURCE[0]}")/commit_after_new_branch.py"
+}
+
 if says commit && echo "$COMMAND" | grep -qE "$G +commit( |$)"; then
   DIR=$(repo_dir commit)
   BRANCH=$(git -C "$DIR" symbolic-ref --short -q HEAD 2>/dev/null)
   case "$BRANCH" in
     dev | main | master)
-      if is_leocuts "$DIR" && [ "$BRANCH" = "main" ] &&
+      if commit_follows_new_branch; then
+        :
+      elif is_leocuts "$DIR" && [ "$BRANCH" = "main" ] &&
          ! echo "$COMMAND" | grep -qE "$G +commit.* (-a|--all|-i|--include|-o|--only|-[a-zA-Z]*a[a-zA-Z]*)( |$)" &&
          { git -C "$DIR" diff --cached --name-only; added_paths; } | sed '/^$/d' | sort -u | only_data; then
         :
       else
-        block "git commit on $BRANCH (branch to fix/<slug> or feat/<slug> first)"
+        block "git commit on $BRANCH (branch first: git switch -c fix/<slug> && git add <paths> && git commit, joined with && only)"
       fi ;;
   esac
 fi
