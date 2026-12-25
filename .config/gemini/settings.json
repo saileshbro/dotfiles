@@ -1,4 +1,10 @@
 {
+  "general": {
+    "sessionRetention": {
+      "enabled": true,
+      "maxAge": "200d"
+    }
+  },
   "mcpServers": {
     "argent": {
       "command": "argent",

@@ -1,0 +1,5 @@
+[marketplace]
+default_skills_installs_purged = true
+
+[storage]
+cleanup_ttl_days = 200
