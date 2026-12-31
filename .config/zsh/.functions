@@ -260,11 +260,14 @@ _gwrm_purge_stale() {
 # Return 0 if a GitHub PR into the default branch was merged with exactly this
 # commit as its head, so a squash-merged branch counts as merged but one with
 # later commits, or one merged into another feature branch, does not.
+# When GitHub refuses (a commit that was never pushed, no network), `gh api`
+# prints the error body to stdout, so the call must succeed AND print a number.
 _gwrm_has_merged_pr() {
-  local wt_path="$1" sha="$2" default_branch="$3"
+  local wt_path="$1" sha="$2" default_branch="$3" out
   (( $+commands[gh] )) || return 1
-  (cd -- "$wt_path" && gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
-    --jq ".[] | select(.merged_at != null and .head.sha == \"$sha\" and .base.ref == \"$default_branch\") | .number" 2>/dev/null) | grep -q .
+  out=$(cd -- "$wt_path" && gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
+    --jq ".[] | select(.merged_at != null and .head.sha == \"$sha\" and .base.ref == \"$default_branch\") | .number" 2>/dev/null) || return 1
+  print -r -- "$out" | grep -qE '^[0-9]+$'
 }
 
 # kp — free a TCP port by killing its listener *and every descendant*, so
